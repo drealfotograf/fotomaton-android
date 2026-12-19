@@ -4,16 +4,17 @@ Fotomatón Pizarro para la tablet **POCO Pad M1 12"** (Android): cámara por USB
 
 Variante del proyecto privado `drealfotograf/fotomaton` (Raspberry Pi). Diseño completo: [`docs/diseno.md`](docs/diseno.md).
 
-## Estado: Fase 1 (cámara simulada)
+## Estado: Fase 2 (cámaras)
 
 | Hecho | Falta |
 |---|---|
-| La misma pantalla de la Raspberry dentro de un WebView, con un servidor propio en la app | Cámara USB real (Fase 2) |
-| Sesión completa: inicio → plantilla → foto → QR | Cámara de la tablet (Fase 2) |
-| Cada foto se guarda en la tablet (`originales`, `sesiones`, `finales`, `miniaturas`) | Wi-Fi propio de la tablet y QR de Wi-Fi (Fase 3) |
-| Los móviles ajenos solo pueden ver y descargar su foto | Impresión (fuera de la primera entrega) |
+| La misma pantalla de la Raspberry dentro de un WebView, con un servidor propio en la app | Wi-Fi propio de la tablet y QR de Wi-Fi (Fase 3) |
+| Sesión completa: inicio → plantilla → foto → QR | Ajustes del operador con PIN, avisos y actualización (Fase 4) |
+| Cada foto se guarda en la tablet (`originales`, `sesiones`, `finales`, `miniaturas`) | Impresión (fuera de la primera entrega) |
+| Cámara de la tablet (Camera2) como reserva si no hay cámara USB; elección en `/android` (5 toques en la esquina superior izquierda) | |
+| Cámara Canon EOS por USB (protocolo PTP escrito en Kotlin): foto que se queda en la tarjeta de la cámara y se copia a la tablet | |
 
-**Probado:** el servidor con 8 pruebas automáticas y la pantalla real en un Chromium de escritorio (sesión completa sin errores). El APK compila (`assembleDebug`), pero **todavía no se ha ejecutado en la tablet**.
+**Probado:** servidor, selección de cámara y protocolo Canon con 23 pruebas automáticas (el protocolo, contra una cámara EOS *simulada*), y la pantalla real en un Chromium de escritorio. El APK compila, pero **ni la cámara de la tablet ni la Canon por USB se han probado todavía con aparatos reales**: el primer ensayo real puede necesitar ajustes (la app escribe el registro en `logcat`, etiquetas `Fotomaton/USB` y `Fotomaton/Canon`).
 
 ## Estructura
 

@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     private var servidor: Servidor? = null
     private lateinit var web: WebView
     private var camaraTablet: CamaraTablet? = null
+    private var usbAndroid: UsbAndroid? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -83,8 +84,9 @@ class MainActivity : Activity() {
         val img = AndroidImagenes()
         val ajustes = AjustesPrefs(this)
         val tablet = CamaraTablet(this, ajustes).also { camaraTablet = it }
-        // Fase 2a: la cámara USB todavía no está; en modo automático se usa la de la tablet
-        val camara = CamaraAuto(usb = null, tablet = tablet, modo = { ModoCamara.de(ajustes.leer(ClavesAjustes.MODO_CAMARA)) })
+        val u = UsbAndroid(this).also { it.iniciar(); usbAndroid = it }
+        val usbCam = CamaraUsb(abrirTransporte = { u.abrir() }, hayCamara = { u.hayCamara() }, log = { android.util.Log.i("Fotomaton/Canon", it) })
+        val camara = CamaraAuto(usb = usbCam, tablet = tablet, modo = { ModoCamara.de(ajustes.leer(ClavesAjustes.MODO_CAMARA)) })
         return Servidor(PUERTO, recursos, Almacen(raiz, slug), camara, img, cfg, est, { "http://127.0.0.1:$PUERTO" }, ajustes)
             .also { it.start(5000, false) }
     }
@@ -98,7 +100,7 @@ class MainActivity : Activity() {
     @Deprecated("Los invitados no deben poder salir de la app")
     override fun onBackPressed() { /* bloqueado en modo fotomatón */ }
 
-    override fun onDestroy() { servidor?.stop(); camaraTablet?.cerrar(); super.onDestroy() }
+    override fun onDestroy() { servidor?.stop(); camaraTablet?.cerrar(); usbAndroid?.parar(); super.onDestroy() }
 
     companion object { const val PUERTO = 8000 }
 }
