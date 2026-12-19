@@ -1,0 +1,211 @@
+package es.pizarro.fotomaton
+
+import fi.iki.elonen.NanoHTTPD
+import fi.iki.elonen.NanoHTTPD.Response.Status
+import kotlinx.serialization.json.*
+import java.io.File
+import java.io.InputStream
+import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Servidor del fotomatón en la tablet. Habla el mismo «idioma» (rutas /api/…) que el servidor de la Raspberry,
+ * así la pantalla (`frontend/`) funciona sin cambios.
+ *
+ *  · Desde la propia tablet (127.0.0.1): todo.
+ *  · Desde otros móviles (invitados): solo su foto (/g, /descargar y las imágenes de finales/miniaturas).
+ */
+class Servidor(
+    puerto: Int,
+    private val recursos: Recursos,
+    private val almacen: Almacen,
+    private val camara: Camara,
+    private val imagenes: Imagenes,
+    private val config: JsonObject,
+    private val estadoBase: JsonObject,
+    /** Dirección que ven los móviles de los invitados (Fase 3: IP del punto de acceso de la tablet). */
+    private val baseInvitados: () -> String,
+    private val version: String = "android-0.1.0",
+    /** Quién es «la tablet». Por defecto, quien se conecta desde 127.0.0.1; las pruebas lo cambian. */
+    private val esLocal: (IHTTPSession) -> Boolean = { ipEsLocal(it.remoteIpAddress) },
+) : NanoHTTPD(puerto) {
+
+    private val json = Json { prettyPrint = false }
+    private val aleatorio = SecureRandom()
+    private val nombreEvento = config["event"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull ?: "Fotomatón"
+
+    @Volatile private var ultimaFoto: String? = null
+
+    override fun serve(s: IHTTPSession): Response = try {
+        val local = esLocal(s)
+        val ruta = s.uri.substringBefore('?')
+        val m = s.method
+        when {
+            // —— invitados y local ——
+            m == Method.GET && ruta.startsWith("/g/") -> pagina(ruta.removePrefix("/g/"))
+            m == Method.GET && ruta.startsWith("/descargar/") -> descargar(ruta.removePrefix("/descargar/"))
+            m == Method.GET && ruta.startsWith("/media/") -> media(ruta.removePrefix("/media/"), local)
+            // —— el resto solo desde la tablet ——
+            !local -> texto(Status.FORBIDDEN, "No disponible")
+            m == Method.GET && ruta == "/api/config" -> jsonResp(configActual())
+            m == Method.GET && ruta == "/api/status" -> jsonResp(estadoActual())
+            m == Method.GET && ruta == "/api/reposo" -> jsonResp(buildJsonObject { putJsonArray("fotos") {} })
+            m == Method.GET && ruta == "/api/liveview" -> liveview()
+            // Sin impresión en Android: el botón de imprimir está oculto y no se avisa de ningún problema
+            m == Method.GET && ruta == "/api/print/estado" -> jsonResp(buildJsonObject {
+                put("impresora_ok", true); put("problema", JsonNull); put("en_cola", 0); put("segundos_copia", 0)
+                put("estado", "ninguna"); put("maximo", 1); put("restantes", JsonNull); put("limite_tipo", JsonNull)
+            })
+            m == Method.POST && ruta == "/api/capture" -> capturar(s)
+            m == Method.POST && ruta == "/api/final" -> finalizar(s)
+            m == Method.GET && ruta.startsWith("/api/share/") -> compartir(ruta.removePrefix("/api/share/"))
+            m == Method.POST && ruta in vacias -> jsonResp(buildJsonObject {})
+            ruta.startsWith("/api/") -> jsonResp(buildJsonObject { put("detail", "No disponible en la versión Android") }, Status.NOT_FOUND)
+            m == Method.GET -> estatico(ruta)
+            else -> texto(Status.METHOD_NOT_ALLOWED, "No")
+        }
+    } catch (e: CamaraError) {
+        jsonResp(buildJsonObject { put("detail", e.message ?: "Error de cámara") }, Status.SERVICE_UNAVAILABLE)
+    } catch (e: Exception) {
+        System.err.println("Error en ${s.uri}: $e")
+        jsonResp(buildJsonObject { put("detail", "Error interno") }, Status.INTERNAL_ERROR)
+    }
+
+    // ———————————————— datos ————————————————
+
+    private fun configActual() = JsonObject(config + mapOf(
+        "guest_base" to JsonPrimitive(baseInvitados()),
+        "printer" to buildJsonObject { put("enabled", false); put("max_copies", 1) },
+    ))
+
+    private fun estadoActual(): JsonObject {
+        val net = (estadoBase["net"] as? JsonObject ?: JsonObject(emptyMap()))
+        return JsonObject(estadoBase + mapOf(
+            "camera" to camara.estado(),
+            "printer" to buildJsonObject { put("available", false); put("name", ""); put("state", "Sin impresora (Android)") },
+            "storage" to JsonPrimitive(almacen.carpeta.absolutePath),
+            "net" to JsonObject(net + ("base" to JsonPrimitive(baseInvitados()))),
+            "version" to JsonPrimitive(version),
+        ))
+    }
+
+    // ———————————————— cámara y fotos ————————————————
+
+    private fun liveview(): Response {
+        val flujo = object : InputStream() {
+            private var buf = ByteArray(0); private var pos = 0
+            override fun read(): Int { val b = ByteArray(1); return if (read(b, 0, 1) < 0) -1 else b[0].toInt() and 0xff }
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (pos >= buf.size) {
+                    val jpg = try { camara.vista() } catch (e: CamaraError) { Thread.sleep(1000); return 0 }
+                    val cab = "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpg.size}\r\n\r\n".toByteArray()
+                    buf = cab + jpg + "\r\n".toByteArray(); pos = 0
+                    Thread.sleep(100)
+                }
+                val n = minOf(len, buf.size - pos)
+                System.arraycopy(buf, pos, b, off, n); pos += n
+                return n
+            }
+        }
+        return newChunkedResponse(Status.OK, "multipart/x-mixed-replace; boundary=frame", flujo).also { it.addHeader("Cache-Control", "no-store") }
+    }
+
+    private fun cuerpo(s: IHTTPSession): Pair<Map<String, String>, Map<String, String>> {
+        val ficheros = HashMap<String, String>()
+        s.parseBody(ficheros)
+        val campos = s.parameters.mapValues { it.value.firstOrNull() ?: "" }
+        return campos to ficheros
+    }
+
+    private fun capturar(s: IHTTPSession): Response {
+        val (c, _) = cuerpo(s)
+        val sesion = c["session"] ?: return texto(Status.BAD_REQUEST, "sesión inválida")
+        if (!sesion.replace("-", "").all { it.isLetterOrDigit() } || sesion.isEmpty()) return texto(Status.BAD_REQUEST, "sesión inválida")
+        val disparo = c["shot"]?.toIntOrNull() ?: return texto(Status.BAD_REQUEST, "disparo inválido")
+        val nombre = "${marca()}_${sesion.take(8)}_$disparo.jpg"
+        val original = File(almacen.sub("originales"), nombre)
+        camara.capturar(original)                       // la tablet guarda el original (y la cámara su copia en tarjeta)
+        imagenes.reducir(original, File(almacen.sub("sesiones"), nombre), 2400, 92)
+        return jsonResp(buildJsonObject { put("original", "/media/originales/$nombre"); put("work", "/media/sesiones/$nombre") })
+    }
+
+    private fun finalizar(s: IHTTPSession): Response {
+        val (c, f) = cuerpo(s)
+        val tmp = f["image"] ?: return texto(Status.BAD_REQUEST, "falta la imagen")
+        val pid = SimpleDateFormat("yyyyMMdd-HHmmss-", Locale.ROOT).format(Date()) + ByteArray(3).also { aleatorio.nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        val destino = File(almacen.sub("finales"), "$pid.jpg")
+        almacen.escribirAtomico(destino, File(tmp).readBytes())
+        imagenes.reducir(destino, File(almacen.sub("miniaturas"), "$pid.jpg"), 600, 80)
+        val meta = buildJsonObject { put("template", c["template"] ?: ""); put("created", System.currentTimeMillis() / 1000); put("meta", c["meta"] ?: "{}") }
+        almacen.escribirAtomico(File(almacen.sub("finales"), "$pid.json"), json.encodeToString(JsonObject.serializer(), meta).toByteArray())
+        ultimaFoto = pid
+        return jsonResp(buildJsonObject {
+            put("id", pid); put("image", "/media/finales/$pid.jpg")
+            put("ssid", "la misma Wi-Fi que el fotomatón"); put("wifi_password", ""); put("anim", false)
+            put("state", "ready"); put("mode", "local"); put("qr", Qr.svg("${baseInvitados()}/g/$pid"))
+        })
+    }
+
+    private fun compartir(pid: String): Response {
+        val id = File(pid).name
+        if (!File(almacen.sub("finales"), "$id.jpg").exists()) return texto(Status.NOT_FOUND, "No encontrada")
+        return jsonResp(buildJsonObject {
+            put("state", "ready"); put("mode", "local"); put("qr", Qr.svg("${baseInvitados()}/g/$id"))
+            put("ssid", "la misma Wi-Fi que el fotomatón"); put("wifi_password", ""); put("anim", false)
+        })
+    }
+
+    // ———————————————— lo que ve el invitado ————————————————
+
+    private fun pagina(pid: String): Response {
+        val id = File(pid).name
+        if (!File(almacen.sub("finales"), "$id.jpg").exists()) return texto(Status.NOT_FOUND, "Foto no encontrada")
+        return newFixedLengthResponse(Status.OK, "text/html; charset=utf-8", Invitados.pagina(nombreEvento, id))
+    }
+
+    private fun descargar(pid: String): Response {
+        val id = File(pid).name
+        val f = File(almacen.sub("finales"), "$id.jpg")
+        if (!f.exists()) return texto(Status.NOT_FOUND, "Foto no encontrada")
+        return fichero(f, "image/jpeg").also {
+            it.addHeader("Content-Disposition", "attachment; filename=\"${Almacen.limpiar(nombreEvento)}-$id.jpg\"")
+        }
+    }
+
+    private fun media(resto: String, local: Boolean): Response {
+        val sub = resto.substringBefore('/'); val nombre = resto.substringAfter('/', "")
+        if (!local && sub !in setOf("finales", "miniaturas")) return texto(Status.FORBIDDEN, "No disponible")
+        val f = almacen.archivo(sub, nombre)?.takeIf { it.isFile && it.extension.lowercase() in setOf("jpg", "jpeg") } ?: return texto(Status.NOT_FOUND, "No encontrado")
+        return fichero(f, "image/jpeg")
+    }
+
+    private fun fichero(f: File, mime: String) = newFixedLengthResponse(Status.OK, mime, f.inputStream(), f.length()).also { it.addHeader("Cache-Control", "no-cache") }
+
+    // ———————————————— pantalla (archivos estáticos) ————————————————
+
+    private fun estatico(ruta: String): Response {
+        val limpia = (if (ruta == "/") "/index.html" else ruta).trimStart('/').removePrefix("static/")   // /static/… = la carpeta de la pantalla, como en la Raspberry
+        if (limpia.split('/').any { it == ".." || it.startsWith("_") }) return texto(Status.NOT_FOUND, "No encontrado")
+        val flujo = recursos.abrir("web/$limpia") ?: return texto(Status.NOT_FOUND, "No encontrado")
+        return newChunkedResponse(Status.OK, mime(limpia), flujo).also { it.addHeader("Cache-Control", "no-cache") }
+    }
+
+    // ———————————————— utilidades ————————————————
+
+    private fun marca() = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())
+    private fun texto(st: Status, t: String) = newFixedLengthResponse(st, "text/plain; charset=utf-8", t)
+    private fun jsonResp(o: JsonObject, st: Status = Status.OK) = newFixedLengthResponse(st, "application/json; charset=utf-8", json.encodeToString(JsonObject.serializer(), o)).also { it.addHeader("Cache-Control", "no-store") }
+
+    private fun mime(n: String) = when (n.substringAfterLast('.', "").lowercase()) {
+        "html" -> "text/html; charset=utf-8"; "js", "mjs" -> "text/javascript; charset=utf-8"; "css" -> "text/css; charset=utf-8"
+        "json" -> "application/json"; "svg" -> "image/svg+xml"; "png" -> "image/png"; "jpg", "jpeg" -> "image/jpeg"
+        "webp" -> "image/webp"; "woff2" -> "font/woff2"; "woff" -> "font/woff"; "ttf" -> "font/ttf"; "wasm" -> "application/wasm"
+        "mp3" -> "audio/mpeg"; "wav" -> "audio/wav"; "ico" -> "image/x-icon"; else -> "application/octet-stream"
+    }
+
+    private val vacias = setOf("/api/kiosk/pantalla", "/api/cliente-error", "/api/medida", "/api/share/end", "/api/enfocar", "/api/kiosk/demo/parar")
+}
+
+fun ipEsLocal(ip: String?) = ip == "127.0.0.1" || ip == "::1" || ip == "0:0:0:0:0:0:0:1"

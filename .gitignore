@@ -1,0 +1,10 @@
+.gradle/
+build/
+local.properties
+*.apk
+*.aab
+.idea/
+# Copia de la pantalla del proyecto privado «fotomaton»: se genera con scripts/sync-frontend.sh, no se sube
+app/src/main/assets/web/
+dev/assets/
+.kotlin/

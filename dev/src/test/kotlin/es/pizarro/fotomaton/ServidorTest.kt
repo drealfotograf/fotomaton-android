@@ -1,0 +1,103 @@
+package es.pizarro.fotomaton
+
+import java.io.File
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.file.Files
+import kotlin.test.*
+
+class ServidorTest {
+    private lateinit var base: File
+    private lateinit var srv: Servidor
+    private var puerto = 0
+    private val http = HttpClient.newHttpClient()
+    private val comoInvitado = http   // las peticiones con la cabecera X-Invitado se tratan como un móvil ajeno
+
+    @BeforeTest fun arrancar() {
+        base = Files.createTempDirectory("fotomaton").toFile()
+        File(base, "web/_datos").mkdirs()
+        File(base, "web/index.html").writeText("<html>hola</html>")
+        File(base, "web/_datos/config.json").writeText("""{"event":{"name":"Laura & Daniel","slug":"boda"},"printer":{"enabled":true}}""")
+        File(base, "web/_datos/status.json").writeText("""{"net":{"mode":"x"},"alertas":[]}""")
+        puerto = java.net.ServerSocket(0).use { it.localPort }
+        srv = crearServidorDev(base, File(base, "fotos"), puerto) { it.headers["x-invitado"] == null }.also { it.start(5000, false) }
+    }
+
+    @AfterTest fun parar() { srv.stop(); base.deleteRecursively() }
+
+    private fun url(r: String) = URI("http://127.0.0.1:$puerto$r")
+    private fun get(r: String, invitado: Boolean = false) = http.send(HttpRequest.newBuilder(url(r)).also { if (invitado) it.header("X-Invitado", "1") }.build(), HttpResponse.BodyHandlers.ofByteArray())
+
+    private fun multipart(r: String, campos: Map<String, String>, fichero: Pair<String, ByteArray>? = null): HttpResponse<ByteArray> {
+        val b = "----t${System.nanoTime()}"; val out = java.io.ByteArrayOutputStream()
+        campos.forEach { (k, v) -> out.write("--$b\r\nContent-Disposition: form-data; name=\"$k\"\r\n\r\n$v\r\n".toByteArray()) }
+        fichero?.let { (k, d) ->
+            out.write("--$b\r\nContent-Disposition: form-data; name=\"$k\"; filename=\"a.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".toByteArray()); out.write(d); out.write("\r\n".toByteArray())
+        }
+        out.write("--$b--\r\n".toByteArray())
+        return http.send(HttpRequest.newBuilder(url(r)).header("Content-Type", "multipart/form-data; boundary=$b")
+            .POST(HttpRequest.BodyPublishers.ofByteArray(out.toByteArray())).build(), HttpResponse.BodyHandlers.ofByteArray())
+    }
+
+    @Test fun `sirve la pantalla y los datos`() {
+        assertEquals("<html>hola</html>", String(get("/").body()))
+        val cfg = String(get("/api/config").body())
+        assertTrue("\"guest_base\":\"http://127.0.0.1:$puerto\"" in cfg)
+        assertTrue("\"enabled\":false" in cfg, "la impresión va desactivada en Android")
+        assertTrue("Simulada" in String(get("/api/status").body()))
+    }
+
+    @Test fun `sin impresora no avisa de problemas`() {
+        val e = String(get("/api/print/estado?id=x").body())
+        assertTrue("\"impresora_ok\":true" in e && "\"estado\":\"ninguna\"" in e)
+    }
+
+    @Test fun `no sirve los datos de ajuste como archivos`() { assertEquals(404, get("/_datos/config.json").statusCode()) }
+
+    @Test fun `captura guarda el original en la tablet y una copia reducida`() {
+        val r = multipart("/api/capture", mapOf("session" to "abc12345", "shot" to "0"))
+        assertEquals(200, r.statusCode())
+        val nombre = Regex("originales/([^\"]+)").find(String(r.body()))!!.groupValues[1]
+        assertTrue(File(base, "fotos").walk().any { it.name == nombre && it.parent.endsWith("originales") })
+        assertEquals(200, get("/media/sesiones/$nombre").statusCode())
+        assertEquals(400, multipart("/api/capture", mapOf("session" to "../x", "shot" to "0")).statusCode())
+    }
+
+    @Test fun `foto final guarda, da QR y la descarga el invitado desde otra direccion`() {
+        val jpg = ImagenesJvm().jpegSimulado(300, 450, "final")
+        val r = multipart("/api/final", mapOf("template" to "clasica", "meta" to "{}"), "image" to jpg)
+        assertEquals(200, r.statusCode())
+        val cuerpo = String(r.body())
+        val id = Regex("\"id\":\"([^\"]+)\"").find(cuerpo)!!.groupValues[1]
+        assertTrue("<svg" in cuerpo && "qrline" in cuerpo)
+        assertTrue(File(base, "fotos").walk().any { it.name == "$id.jpg" && it.parent.endsWith("finales") })
+        assertTrue(File(base, "fotos").walk().any { it.name == "$id.jpg" && it.parent.endsWith("miniaturas") })
+        // Invitado (otra IP): puede ver su página y descargarla…
+        assertEquals(200, get("/g/$id", true).statusCode())
+        val d = get("/descargar/$id", true)
+        assertEquals(200, d.statusCode()); assertContentEquals(jpg, d.body())
+        assertTrue("attachment" in d.headers().firstValue("Content-Disposition").get())
+        // …pero no entrar en la pantalla, ni en la API, ni en los originales
+        assertEquals(403, get("/api/config", true).statusCode())
+        assertEquals(403, get("/media/originales/x.jpg", true).statusCode())
+        assertEquals(200, get("/media/miniaturas/$id.jpg", true).statusCode())
+        assertEquals(404, get("/g/no-existe").statusCode())
+    }
+
+    @Test fun `no se puede salir de la carpeta`() {
+        assertEquals(404, get("/media/finales/..%2F..%2Fx.jpg").statusCode())
+        assertEquals(404, get("/..%2F..%2Fetc/passwd").statusCode())
+    }
+
+    @Test fun `la imagen en directo llega como flujo de JPEG`() {
+        val r = http.send(HttpRequest.newBuilder(url("/api/liveview")).build(), HttpResponse.BodyHandlers.ofInputStream())
+        r.body().use { val cab = it.readNBytes(200); assertTrue("--frame" in String(cab, Charsets.ISO_8859_1)) }
+    }
+
+    @Test fun `solo 127_0_0_1 cuenta como la tablet`() {
+        assertTrue(ipEsLocal("127.0.0.1") && ipEsLocal("::1"))
+        assertFalse(ipEsLocal("192.168.43.20") || ipEsLocal("127.0.0.2") || ipEsLocal(null))
+    }
+}

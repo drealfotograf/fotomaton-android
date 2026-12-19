@@ -1,6 +1,6 @@
 # Fotomatón Pizarro para Android · POCO Pad M1 12"
 
-Fecha: 19/12/2026 · Estado: **diseño acordado, sin código aún**
+Fecha: 19/12/2026 · Estado: **Fase 1 hecha (19/12/2026)**; fases 2-4 pendientes
 
 Variante del proyecto privado `drealfotograf/fotomaton` (Raspberry Pi). Este repositorio es aparte: reutiliza su pantalla (`frontend/`) pero lleva su propio código.
 
@@ -55,7 +55,7 @@ Impresión (habría que usar el servicio de impresión de Android), centro de im
 ## Fases
 | Fase | Resultado | Cómo se prueba |
 |---|---|---|
-| 1 | APK con WebView + servidor + cámara simulada, mismas pantallas, foto final guardada en la tablet | emulador/tablet |
+| 1 ✅ | APK con WebView + servidor + cámara simulada, mismas pantallas, foto final guardada en la tablet. Hecho con servidor Kotlin (NanoHTTPD): Chaquopy no es viable aquí (sus paquetes están en un host no permitido). Verificado en ordenador; **falta ejecutarlo en la tablet** | emulador/tablet |
 | 2 | Cámara real por USB: liveview, captura, copia en tarjeta y en tablet | Canon + POCO Pad |
 | 3 | Hotspot, dos QR, descarga desde un móvil Android y un iPhone | 2 móviles |
 | 4 | Ajustes del operador, avisos, instalación e actualización del APK, pruebas de evento (corte de batería, USB desconectado) | evento real |
