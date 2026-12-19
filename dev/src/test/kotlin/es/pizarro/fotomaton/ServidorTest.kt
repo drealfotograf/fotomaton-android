@@ -42,7 +42,7 @@ class ServidorTest {
     }
 
     @Test fun `sirve la pantalla y los datos`() {
-        assertEquals("<html>hola</html>", String(get("/").body()))
+        assertTrue(String(get("/").body()).startsWith("<html>hola</html>"))
         val cfg = String(get("/api/config").body())
         assertTrue("\"guest_base\":\"http://127.0.0.1:$puerto\"" in cfg)
         assertTrue("\"enabled\":false" in cfg, "la impresión va desactivada en Android")
@@ -111,5 +111,23 @@ class ServidorTest {
         assertTrue("\"modo\":\"tablet\"" in r && "\"lente\":\"trasera\"" in r)
         multipart("/api/android/camara", mapOf("modo" to "cualquier-cosa"))
         assertTrue("\"modo\":\"tablet\"" in String(get("/api/android/camara").body()), "un valor inválido no se guarda")
+    }
+
+    @Test fun `con Wi-Fi propia la pantalla final da red y clave reales y hay QR de Wi-Fi`() {
+        srv.stop()
+        val red = object : RedInvitados { override fun estado() = RedEstado(true, "Fotomaton-AB12", "clave;12", "192.168.43.1") }
+        srv = crearServidorDev(base, File(base, "fotos"), puerto, esLocal = { it.headers["x-invitado"] == null }, red = red).also { it.start(5000, false) }
+        val w = String(get("/api/android/wifi").body())
+        assertTrue("\"activa\":true" in w && "Fotomaton-AB12" in w && "<svg" in w)
+        assertEquals(403, get("/api/android/wifi", invitado = true).statusCode(), "los invitados no ven la clave")
+        val f = multipart("/api/final", mapOf("template" to "clasica", "meta" to "{}"), "image" to ImagenesJvm().jpegSimulado(300, 450, "final"))
+        val j = String(f.body()); assertTrue("Fotomaton-AB12" in j && "clave;12" in j, j)
+        assertTrue("android-extra.js" in String(get("/").body()), "se añade el script a la pantalla")
+        assertTrue("QR de" !in String(get("/android-extra.js").body()) && "qr-wifi" in String(get("/android-extra.js").body()))
+    }
+
+    @Test fun `texto del QR de Wi-Fi escapa los caracteres especiales`() {
+        assertEquals("WIFI:T:WPA;S:a\\;b;P:p\\:q;;", QrWifi.texto("a;b", "p:q"))
+        assertEquals("WIFI:T:nopass;S:x;;", QrWifi.texto("x", ""))
     }
 }

@@ -6,6 +6,7 @@ import android.app.Activity
 import android.content.pm.PackageManager
 import android.widget.FrameLayout
 import android.content.pm.ApplicationInfo
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
@@ -30,12 +31,17 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private var camaraTablet: CamaraTablet? = null
     private var usbAndroid: UsbAndroid? = null
+    private var hotspot: HotspotTablet? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.CAMERA), 1)
+        val pedir = buildList {
+            add(Manifest.permission.CAMERA); add(Manifest.permission.ACCESS_FINE_LOCATION)
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.NEARBY_WIFI_DEVICES)
+        }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (pedir.isNotEmpty()) requestPermissions(pedir.toTypedArray(), 1)
 
         val srv = try { arrancarServidor() } catch (e: Exception) {
             setContentView(TextView(this).apply { text = "No se pudo arrancar el fotomatón:\n${e.message}\n\n¿Falta la pantalla? Ejecuta scripts/sync-frontend.sh y vuelve a compilar."; setPadding(48, 48, 48, 48); textSize = 20f })
@@ -87,7 +93,8 @@ class MainActivity : Activity() {
         val u = UsbAndroid(this).also { it.iniciar(); usbAndroid = it }
         val usbCam = CamaraUsb(abrirTransporte = { u.abrir() }, hayCamara = { u.hayCamara() }, log = { android.util.Log.i("Fotomaton/Canon", it) })
         val camara = CamaraAuto(usb = usbCam, tablet = tablet, modo = { ModoCamara.de(ajustes.leer(ClavesAjustes.MODO_CAMARA)) })
-        return Servidor(PUERTO, recursos, Almacen(raiz, slug), camara, img, cfg, est, { "http://127.0.0.1:$PUERTO" }, ajustes)
+        val hs = HotspotTablet(this).also { hotspot = it; it.iniciar() }
+        return Servidor(PUERTO, recursos, Almacen(raiz, slug), camara, img, cfg, est, { hs.base(PUERTO) }, ajustes, red = hs)
             .also { it.start(5000, false) }
     }
 
@@ -100,7 +107,7 @@ class MainActivity : Activity() {
     @Deprecated("Los invitados no deben poder salir de la app")
     override fun onBackPressed() { /* bloqueado en modo fotomatón */ }
 
-    override fun onDestroy() { servidor?.stop(); camaraTablet?.cerrar(); usbAndroid?.parar(); super.onDestroy() }
+    override fun onDestroy() { servidor?.stop(); camaraTablet?.cerrar(); usbAndroid?.parar(); hotspot?.parar(); super.onDestroy() }
 
     companion object { const val PUERTO = 8000 }
 }

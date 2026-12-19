@@ -58,18 +58,19 @@ class RecursosCarpeta(private val raiz: File) : Recursos {
 fun main(args: Array<String>) {
     val base = File(args.getOrElse(0) { "dev/assets" })
     val puerto = args.getOrElse(1) { "8000" }.toInt()
-    val srv = crearServidorDev(base, File(args.getOrElse(2) { "build/fotos-dev" }), puerto)
+    val srv = crearServidorDev(base, File(args.getOrElse(2) { "build/fotos-dev" }), puerto,
+        red = if (System.getenv("FOTOMATON_RED_DEMO") != null) object : RedInvitados { override fun estado() = RedEstado(true, "AndroidShare_1234", "k9x2Lp0qZw", "192.168.43.1") } else SinRed)
     srv.start(5000, false)
     println("Fotomatón (pruebas) en http://127.0.0.1:$puerto/")
     Thread.currentThread().join()
 }
 
 /** `base` contiene `web/` (la pantalla) y `web/_datos/{config,status}.json`, igual que los assets de la app. */
-fun crearServidorDev(base: File, fotos: File, puerto: Int, camara: Camara? = null, ajustes: Ajustes = AjustesMemoria(), esLocal: (fi.iki.elonen.NanoHTTPD.IHTTPSession) -> Boolean = { ipEsLocal(it.remoteIpAddress) }): Servidor {
+fun crearServidorDev(base: File, fotos: File, puerto: Int, camara: Camara? = null, ajustes: Ajustes = AjustesMemoria(), esLocal: (fi.iki.elonen.NanoHTTPD.IHTTPSession) -> Boolean = { ipEsLocal(it.remoteIpAddress) }, red: RedInvitados = SinRed): Servidor {
     val datos = File(base, "web/_datos")
     val cfg = Json.parseToJsonElement(File(datos, "config.json").readText()) as JsonObject
     val est = Json.parseToJsonElement(File(datos, "status.json").readText()) as JsonObject
     val nombre = ((cfg["event"] as JsonObject)["slug"] as JsonPrimitive).content
     val img = ImagenesJvm()
-    return Servidor(puerto, RecursosCarpeta(base), Almacen(fotos, nombre), camara ?: CamaraSimulada(img), img, cfg, est, { "http://127.0.0.1:$puerto" }, ajustes = ajustes, esLocal = esLocal)
+    return Servidor(puerto, RecursosCarpeta(base), Almacen(fotos, nombre), camara ?: CamaraSimulada(img), img, cfg, est, { "http://127.0.0.1:$puerto" }, ajustes = ajustes, esLocal = esLocal, red = red)
 }

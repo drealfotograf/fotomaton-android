@@ -28,7 +28,9 @@ class Servidor(
     /** Dirección que ven los móviles de los invitados (Fase 3: IP del punto de acceso de la tablet). */
     private val baseInvitados: () -> String,
     private val ajustes: Ajustes = AjustesMemoria(),
-    private val version: String = "android-0.2.0",
+    private val version: String = "android-0.3.0",
+    /** Wi-Fi propia de la tablet para los invitados (Fase 3). */
+    private val red: RedInvitados = SinRed,
     /** Quién es «la tablet». Por defecto, quien se conecta desde 127.0.0.1; las pruebas lo cambian. */
     private val esLocal: (IHTTPSession) -> Boolean = { ipEsLocal(it.remoteIpAddress) },
 ) : NanoHTTPD(puerto) {
@@ -53,6 +55,8 @@ class Servidor(
             m == Method.GET && ruta == "/api/config" -> jsonResp(configActual())
             m == Method.GET && ruta == "/api/status" -> jsonResp(estadoActual())
             m == Method.GET && ruta == "/api/reposo" -> jsonResp(buildJsonObject { putJsonArray("fotos") {} })
+            m == Method.GET && ruta == "/android-extra.js" -> newFixedLengthResponse(Status.OK, "text/javascript; charset=utf-8", ScriptAndroid.js)
+            m == Method.GET && ruta == "/api/android/wifi" && local -> wifiJson()
             m == Method.GET && ruta == "/android" -> newFixedLengthResponse(Status.OK, "text/html; charset=utf-8", PaginaAndroid.html)
             m == Method.GET && ruta == "/api/android/camara" -> jsonResp(buildJsonObject {
                 put("modo", ModoCamara.de(ajustes.leer(ClavesAjustes.MODO_CAMARA)).clave)
@@ -101,10 +105,13 @@ class Servidor(
 
     /** Mismos avisos que la Raspberry: cámara de reserva o cámara desconectada. */
     private fun alertasCamara(): JsonArray {
+        val r = red.estado()
         val e = camara.estado()
         val conectada = e["connected"]?.jsonPrimitive?.booleanOrNull == true
         val reserva = e["reserva"]?.jsonPrimitive?.booleanOrNull == true
         return buildJsonArray {
+            if (r.error != null) add(buildJsonObject { put("id", "wifi"); put("nivel", "aviso"); put("titulo", "Sin Wi-Fi propia de la tablet")
+                put("detalle", r.error + " Los invitados solo podrán abrir su foto si están en la misma Wi-Fi que la tablet.") })
             if (!conectada) add(buildJsonObject { put("id", "camara"); put("nivel", "error"); put("titulo", "Cámara desconectada")
                 put("detalle", "Conecta la cámara por USB, enciéndela y acepta el permiso en la tablet; o activa la cámara de la tablet.") })
             else if (reserva) add(buildJsonObject { put("id", "camara_reserva"); put("nivel", "aviso"); put("titulo", "Se está usando la cámara de la tablet")
@@ -159,6 +166,16 @@ class Servidor(
         return jsonResp(buildJsonObject { put("original", "/media/originales/$nombre"); put("work", "/media/sesiones/$nombre") })
     }
 
+    private fun ssidInv() = red.estado().let { if (it.activa) it.ssid else "la misma Wi-Fi que el fotomatón" }
+
+    private fun wifiJson(): Response {
+        val e = red.estado()
+        return jsonResp(buildJsonObject {
+            put("activa", e.activa); put("ssid", e.ssid); put("clave", e.clave); put("ip", e.ip ?: ""); put("error", e.error ?: "")
+            put("qr", if (e.activa) Qr.svg(QrWifi.texto(e.ssid, e.clave)) else "")
+        })
+    }
+
     private fun finalizar(s: IHTTPSession): Response {
         val (c, f) = cuerpo(s)
         val tmp = f["image"] ?: return texto(Status.BAD_REQUEST, "falta la imagen")
@@ -171,7 +188,7 @@ class Servidor(
         ultimaFoto = pid
         return jsonResp(buildJsonObject {
             put("id", pid); put("image", "/media/finales/$pid.jpg")
-            put("ssid", "la misma Wi-Fi que el fotomatón"); put("wifi_password", ""); put("anim", false)
+            put("ssid", ssidInv()); put("wifi_password", red.estado().clave); put("anim", false)
             put("state", "ready"); put("mode", "local"); put("qr", Qr.svg("${baseInvitados()}/g/$pid"))
         })
     }
@@ -181,7 +198,7 @@ class Servidor(
         if (!File(almacen.sub("finales"), "$id.jpg").exists()) return texto(Status.NOT_FOUND, "No encontrada")
         return jsonResp(buildJsonObject {
             put("state", "ready"); put("mode", "local"); put("qr", Qr.svg("${baseInvitados()}/g/$id"))
-            put("ssid", "la misma Wi-Fi que el fotomatón"); put("wifi_password", ""); put("anim", false)
+            put("ssid", ssidInv()); put("wifi_password", red.estado().clave); put("anim", false)
         })
     }
 
@@ -217,6 +234,11 @@ class Servidor(
         val limpia = (if (ruta == "/") "/index.html" else ruta).trimStart('/').removePrefix("static/")   // /static/… = la carpeta de la pantalla, como en la Raspberry
         if (limpia.split('/').any { it == ".." || it.startsWith("_") }) return texto(Status.NOT_FOUND, "No encontrado")
         val flujo = recursos.abrir("web/$limpia") ?: return texto(Status.NOT_FOUND, "No encontrado")
+        if (limpia == "index.html") {   // se añade el script de la tablet (QR de la Wi-Fi) sin tocar la pantalla copiada
+            val html = flujo.use { String(it.readBytes(), Charsets.UTF_8) }
+            val con = if ("</body>" in html) html.replace("</body>", "<script src=\"/android-extra.js\"></script></body>") else html + "<script src=\"/android-extra.js\"></script>"
+            return newFixedLengthResponse(Status.OK, mime(limpia), con).also { it.addHeader("Cache-Control", "no-cache") }
+        }
         return newChunkedResponse(Status.OK, mime(limpia), flujo).also { it.addHeader("Cache-Control", "no-cache") }
     }
 
