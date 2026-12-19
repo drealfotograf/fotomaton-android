@@ -7,6 +7,8 @@ class CamaraError(msg: String) : Exception(msg)
 
 /** Una cámara (simulada, USB o la de la tablet). Fase 1: solo la simulada. */
 interface Camara {
+    /** ¿Se puede usar ahora mismo? (conectada, con permiso…) */
+    fun disponible(): Boolean = true
     /** Mismo formato que `camera` en /api/status de la Raspberry. */
     fun estado(): JsonObject
     fun vista(): ByteArray
@@ -15,13 +17,13 @@ interface Camara {
     fun cerrar() {}
 }
 
-class CamaraSimulada(private val imagenes: Imagenes) : Camara {
+class CamaraSimulada(private val imagenes: Imagenes, private val nombre: String = "Simulada") : Camara {
     private var n = 0
     private val colores = listOf("Cielo", "Arena", "Salvia", "Rosa", "Pizarra")
 
     override fun estado() = buildJsonObject {
-        put("connected", true); put("model", "Simulada")
-        putJsonObject("perfil") { put("id", "otra"); put("nombre", "Simulada"); put("tipo", ""); put("mp", 0); put("jpeg", "L"); putJsonArray("consejos") {} }
+        put("connected", true); put("model", nombre)
+        putJsonObject("perfil") { put("id", "otra"); put("nombre", nombre); put("tipo", ""); put("mp", 0); put("jpeg", "L"); putJsonArray("consejos") {} }
         put("libgphoto2", ""); put("tarjeta", false); put("reserva", false)
     }
 

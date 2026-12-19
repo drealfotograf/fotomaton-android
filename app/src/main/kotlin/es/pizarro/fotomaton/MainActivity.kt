@@ -1,7 +1,10 @@
 package es.pizarro.fotomaton
 
 import android.annotation.SuppressLint
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.widget.FrameLayout
 import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.view.View
@@ -25,11 +28,13 @@ import java.io.InputStream
 class MainActivity : Activity() {
     private var servidor: Servidor? = null
     private lateinit var web: WebView
+    private var camaraTablet: CamaraTablet? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.CAMERA), 1)
 
         val srv = try { arrancarServidor() } catch (e: Exception) {
             setContentView(TextView(this).apply { text = "No se pudo arrancar el fotomatón:\n${e.message}\n\n¿Falta la pantalla? Ejecuta scripts/sync-frontend.sh y vuelve a compilar."; setPadding(48, 48, 48, 48); textSize = 20f })
@@ -52,7 +57,20 @@ class MainActivity : Activity() {
             }
             loadUrl("http://127.0.0.1:$PUERTO/")
         }
-        setContentView(web)
+        // Esquina oculta (arriba a la izquierda): 5 toques seguidos abren los ajustes de la tablet (cámara)
+        val esquina = View(this).apply {
+            var n = 0; var t0 = 0L
+            setOnClickListener {
+                val ahora = System.currentTimeMillis()
+                n = if (ahora - t0 < 1500) n + 1 else 1; t0 = ahora
+                if (n >= 5) { n = 0; web.loadUrl("http://127.0.0.1:$PUERTO/android") }
+            }
+        }
+        val px = (80 * resources.displayMetrics.density).toInt()
+        setContentView(FrameLayout(this).apply {
+            addView(web, FrameLayout.LayoutParams(-1, -1))
+            addView(esquina, FrameLayout.LayoutParams(px, px))
+        })
     }
 
     private fun arrancarServidor(): Servidor {
@@ -63,7 +81,11 @@ class MainActivity : Activity() {
         val slug = cfg["event"]!!.jsonObject["slug"]!!.jsonPrimitive.content
         val raiz = getExternalFilesDir("Fotomaton") ?: filesDir      // sin permisos: carpeta propia de la app
         val img = AndroidImagenes()
-        return Servidor(PUERTO, recursos, Almacen(raiz, slug), CamaraSimulada(img), img, cfg, est, { "http://127.0.0.1:$PUERTO" })
+        val ajustes = AjustesPrefs(this)
+        val tablet = CamaraTablet(this, ajustes).also { camaraTablet = it }
+        // Fase 2a: la cámara USB todavía no está; en modo automático se usa la de la tablet
+        val camara = CamaraAuto(usb = null, tablet = tablet, modo = { ModoCamara.de(ajustes.leer(ClavesAjustes.MODO_CAMARA)) })
+        return Servidor(PUERTO, recursos, Almacen(raiz, slug), camara, img, cfg, est, { "http://127.0.0.1:$PUERTO" }, ajustes)
             .also { it.start(5000, false) }
     }
 
@@ -76,7 +98,7 @@ class MainActivity : Activity() {
     @Deprecated("Los invitados no deben poder salir de la app")
     override fun onBackPressed() { /* bloqueado en modo fotomatón */ }
 
-    override fun onDestroy() { servidor?.stop(); super.onDestroy() }
+    override fun onDestroy() { servidor?.stop(); camaraTablet?.cerrar(); super.onDestroy() }
 
     companion object { const val PUERTO = 8000 }
 }

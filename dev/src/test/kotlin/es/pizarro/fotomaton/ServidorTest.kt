@@ -22,7 +22,7 @@ class ServidorTest {
         File(base, "web/_datos/config.json").writeText("""{"event":{"name":"Laura & Daniel","slug":"boda"},"printer":{"enabled":true}}""")
         File(base, "web/_datos/status.json").writeText("""{"net":{"mode":"x"},"alertas":[]}""")
         puerto = java.net.ServerSocket(0).use { it.localPort }
-        srv = crearServidorDev(base, File(base, "fotos"), puerto) { it.headers["x-invitado"] == null }.also { it.start(5000, false) }
+        srv = crearServidorDev(base, File(base, "fotos"), puerto, esLocal = { it.headers["x-invitado"] == null }).also { it.start(5000, false) }
     }
 
     @AfterTest fun parar() { srv.stop(); base.deleteRecursively() }
@@ -99,5 +99,17 @@ class ServidorTest {
     @Test fun `solo 127_0_0_1 cuenta como la tablet`() {
         assertTrue(ipEsLocal("127.0.0.1") && ipEsLocal("::1"))
         assertFalse(ipEsLocal("192.168.43.20") || ipEsLocal("127.0.0.2") || ipEsLocal(null))
+    }
+
+    @Test fun `la pagina de ajustes de camara guarda el modo y solo se abre desde la tablet`() {
+        assertEquals(200, get("/android").statusCode())
+        assertEquals(403, get("/android", true).statusCode())
+        assertEquals(403, get("/api/android/camara", true).statusCode())
+        val f = multipart("/api/android/camara", mapOf("modo" to "tablet", "lente" to "trasera"))
+        assertEquals(200, f.statusCode())
+        val r = String(get("/api/android/camara").body())
+        assertTrue("\"modo\":\"tablet\"" in r && "\"lente\":\"trasera\"" in r)
+        multipart("/api/android/camara", mapOf("modo" to "cualquier-cosa"))
+        assertTrue("\"modo\":\"tablet\"" in String(get("/api/android/camara").body()), "un valor inválido no se guarda")
     }
 }

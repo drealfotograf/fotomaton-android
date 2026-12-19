@@ -27,7 +27,8 @@ class Servidor(
     private val estadoBase: JsonObject,
     /** Dirección que ven los móviles de los invitados (Fase 3: IP del punto de acceso de la tablet). */
     private val baseInvitados: () -> String,
-    private val version: String = "android-0.1.0",
+    private val ajustes: Ajustes = AjustesMemoria(),
+    private val version: String = "android-0.2.0",
     /** Quién es «la tablet». Por defecto, quien se conecta desde 127.0.0.1; las pruebas lo cambian. */
     private val esLocal: (IHTTPSession) -> Boolean = { ipEsLocal(it.remoteIpAddress) },
 ) : NanoHTTPD(puerto) {
@@ -52,6 +53,12 @@ class Servidor(
             m == Method.GET && ruta == "/api/config" -> jsonResp(configActual())
             m == Method.GET && ruta == "/api/status" -> jsonResp(estadoActual())
             m == Method.GET && ruta == "/api/reposo" -> jsonResp(buildJsonObject { putJsonArray("fotos") {} })
+            m == Method.GET && ruta == "/android" -> newFixedLengthResponse(Status.OK, "text/html; charset=utf-8", PaginaAndroid.html)
+            m == Method.GET && ruta == "/api/android/camara" -> jsonResp(buildJsonObject {
+                put("modo", ModoCamara.de(ajustes.leer(ClavesAjustes.MODO_CAMARA)).clave)
+                put("lente", ajustes.leer(ClavesAjustes.LENTE_TABLET) ?: "frontal"); put("camera", camara.estado())
+            })
+            m == Method.POST && ruta == "/api/android/camara" -> ajustarCamara(s)
             m == Method.GET && ruta == "/api/liveview" -> liveview()
             // Sin impresión en Android: el botón de imprimir está oculto y no se avisa de ningún problema
             m == Method.GET && ruta == "/api/print/estado" -> jsonResp(buildJsonObject {
@@ -84,11 +91,25 @@ class Servidor(
         val net = (estadoBase["net"] as? JsonObject ?: JsonObject(emptyMap()))
         return JsonObject(estadoBase + mapOf(
             "camera" to camara.estado(),
+            "alertas" to alertasCamara(),
             "printer" to buildJsonObject { put("available", false); put("name", ""); put("state", "Sin impresora (Android)") },
             "storage" to JsonPrimitive(almacen.carpeta.absolutePath),
             "net" to JsonObject(net + ("base" to JsonPrimitive(baseInvitados()))),
             "version" to JsonPrimitive(version),
         ))
+    }
+
+    /** Mismos avisos que la Raspberry: cámara de reserva o cámara desconectada. */
+    private fun alertasCamara(): JsonArray {
+        val e = camara.estado()
+        val conectada = e["connected"]?.jsonPrimitive?.booleanOrNull == true
+        val reserva = e["reserva"]?.jsonPrimitive?.booleanOrNull == true
+        return buildJsonArray {
+            if (!conectada) add(buildJsonObject { put("id", "camara"); put("nivel", "error"); put("titulo", "Cámara desconectada")
+                put("detalle", "Conecta la cámara por USB, enciéndela y acepta el permiso en la tablet; o activa la cámara de la tablet.") })
+            else if (reserva) add(buildJsonObject { put("id", "camara_reserva"); put("nivel", "aviso"); put("titulo", "Se está usando la cámara de la tablet")
+                put("detalle", "No hay cámara USB conectada. Las fotos salen con la cámara de la tablet y con menos calidad; no hay copia en tarjeta.") })
+        }
     }
 
     // ———————————————— cámara y fotos ————————————————
@@ -117,6 +138,13 @@ class Servidor(
         s.parseBody(ficheros)
         val campos = s.parameters.mapValues { it.value.firstOrNull() ?: "" }
         return campos to ficheros
+    }
+
+    private fun ajustarCamara(s: IHTTPSession): Response {
+        val (c, _) = cuerpo(s)
+        c["modo"]?.let { if (ModoCamara.entries.any { m -> m.clave == it }) ajustes.guardar(ClavesAjustes.MODO_CAMARA, it) }
+        c["lente"]?.let { if (it == "frontal" || it == "trasera") ajustes.guardar(ClavesAjustes.LENTE_TABLET, it) }
+        return jsonResp(buildJsonObject { put("ok", true) })
     }
 
     private fun capturar(s: IHTTPSession): Response {
