@@ -4,22 +4,33 @@ Fotomatón Pizarro para la tablet **POCO Pad M1 12"** (Android): cámara por USB
 
 Variante del proyecto privado `drealfotograf/fotomaton` (Raspberry Pi). Diseño completo: [`docs/diseno.md`](docs/diseno.md).
 
-## Estado: Fase 4 (ajustes del operador)
+## Estado: Fase 5 (impresión)
 
 | Hecho | Falta |
 |---|---|
 | La misma pantalla de la Raspberry dentro de un WebView, con un servidor propio en la app | Descarga automática de versiones nuevas (decisión: no; ver «Instalar y actualizar») |
 | Sesión completa: inicio → plantilla → foto → QR | |
-| Cada foto se guarda en la tablet (`originales`, `sesiones`, `finales`, `miniaturas`) | Impresión (fuera de la primera entrega) |
+| Cada foto se guarda en la tablet (`originales`, `sesiones`, `finales`, `miniaturas`) | Impresión directa sin ventana (Android no lo permite con estas impresoras) |
 | Cámara de la tablet (Camera2) como reserva si no hay cámara USB; elección en `/android` (5 toques en la esquina superior izquierda) | |
 | Wi-Fi propia de la tablet (punto de acceso local de Android): en la pantalla final salen **dos QR**, 1 · conectar a la Wi-Fi y 2 · abrir la foto | |
 | **Ajustes del operador** (5 toques en la esquina superior izquierda): PIN de 6–12 cifras (5 fallos = 60 s de bloqueo), nombre y fecha del evento (carpeta nueva `AAAA_mm_dd_nombre`), cámara, estado y **prueba general** (foto real, velocidad de guardado, Wi-Fi, espacio, batería) | |
+| **Impresión** con la ventana de impresión de Android: el botón «Imprimir» de la pantalla final abre esa ventana (impresora, papel y copias) y la foto va al servicio de impresión instalado en la tablet; la pantalla muestra «imprimiendo» y «lista» según el trabajo de Android. Se puede quitar el botón en los ajustes | |
 | **Avisos** en la pantalla: cámara desconectada o de reserva, Wi-Fi propia caída, poco espacio (<1,5 GB; <300 MB = error) y batería baja (<20 %) | |
 | Cámara Canon EOS por USB (protocolo PTP escrito en Kotlin): foto que se queda en la tarjeta de la cámara y se copia a la tablet | |
 
 **Wi-Fi propia — límites de Android:** el nombre y la clave los pone el sistema al azar (cambian en cada arranque); no da internet a los móviles; necesita el permiso de ubicación y la ubicación del sistema encendida; algunos equipos no permiten crearla si la tablet está conectada a una Wi-Fi o con el punto de acceso normal encendido. Si falla, sale un aviso y los invitados solo pueden abrir la foto si están en la misma Wi-Fi que la tablet.
 
 **Probado:** servidor, selección de cámara y protocolo Canon con 23 pruebas automáticas (el protocolo, contra una cámara EOS *simulada*), y la pantalla real en un Chromium de escritorio. El APK compila, pero **ni la cámara de la tablet ni la Canon por USB se han probado todavía con aparatos reales**: el primer ensayo real puede necesitar ajustes (la app escribe el registro en `logcat`, etiquetas `Fotomaton/USB` y `Fotomaton/Canon`).
+
+## Impresión: qué hace falta en la tablet
+
+La app no habla con las impresoras: se las pasa a Android. Cada impresora necesita su **servicio de impresión** en la tablet (Ajustes de Android → Impresión):
+
+- **Canon SELPHY CP1500:** servicio *Canon Print Service* (de Play Store) con la SELPHY en la misma red que la tablet o en su modo directo. No puede estar en la Wi-Fi propia de la tablet (esa red no admite que la tablet se conecte a otra a la vez en muchos equipos).
+- **Impresoras de red normales:** el servicio *Mopria* o el del fabricante.
+- **DNP DS620 / Fuji ASK por USB:** Android no las maneja (no hay servicio de impresión para ellas). Para esas haría falta el fotomatón con Raspberry o un servidor de impresión.
+
+Cada vez hay que confirmar en la ventana de Android (elegir impresora y pulsar «Imprimir»): es una limitación del sistema, no se puede imprimir sin ventana. Las copias se eligen en esa ventana. **Sin probar con ninguna impresora real.**
 
 ## Instalar y actualizar
 

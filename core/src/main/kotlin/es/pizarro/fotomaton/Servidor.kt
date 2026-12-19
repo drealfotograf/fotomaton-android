@@ -28,10 +28,11 @@ class Servidor(
     /** Dirección que ven los móviles de los invitados (Fase 3: IP del punto de acceso de la tablet). */
     private val baseInvitados: () -> String,
     private val ajustes: Ajustes = AjustesMemoria(),
-    private val version: String = "android-0.4.0",
+    private val version: String = "android-0.5.0",
     /** Wi-Fi propia de la tablet para los invitados (Fase 3). */
     private val red: RedInvitados = SinRed,
     private val sistema: Sistema = SistemaNulo,
+    private val impresion: Impresion = SinImpresion,
     /** Crea la carpeta de un evento nuevo (cuando el operador cambia el nombre). */
     private val crearAlmacen: (String) -> Almacen = { Almacen(almacenInicial.carpeta.parentFile, it) },
     private val reloj: () -> Long = System::currentTimeMillis,
@@ -59,7 +60,7 @@ class Servidor(
             m == Method.GET && ruta.startsWith("/descargar/") -> descargar(ruta.removePrefix("/descargar/"))
             m == Method.GET && ruta.startsWith("/media/") -> media(ruta.removePrefix("/media/"), local)
             // —— el resto solo desde la tablet ——
-            !local -> texto(Status.FORBIDDEN, "No disponible")
+            !local -> { if (m == Method.POST || m == Method.PUT) runCatching { s.parseBody(HashMap()) }; texto(Status.FORBIDDEN, "No disponible") }   // se lee el cuerpo para no estropear la conexión
             m == Method.GET && ruta == "/api/config" -> jsonResp(configActual())
             m == Method.GET && ruta == "/api/status" -> jsonResp(estadoActual())
             m == Method.GET && ruta == "/api/reposo" -> jsonResp(buildJsonObject { putJsonArray("fotos") {} })
@@ -68,8 +69,10 @@ class Servidor(
             m == Method.GET && ruta == "/android" -> newFixedLengthResponse(Status.OK, "text/html; charset=utf-8", PaginaAndroid.html)
             m == Method.GET && ruta == "/api/android/sesion" && local -> jsonResp(buildJsonObject { put("pin_definido", operador.definido()) })
             m == Method.POST && ruta == "/api/android/login" && local -> entrar(s)
-            ruta.startsWith("/api/android/") && m != Method.GET && ruta != "/api/android/login" && !(local && operador.llaveValida(s.headers["x-token"])) ->
+            ruta.startsWith("/api/android/") && m != Method.GET && ruta != "/api/android/login" && !(local && operador.llaveValida(s.headers["x-token"])) -> {
+                runCatching { s.parseBody(HashMap()) }
                 jsonResp(buildJsonObject { put("detail", "Hace falta el PIN") }, Status.FORBIDDEN)
+            }
             m == Method.GET && ruta in setOf("/api/android/camara", "/api/android/estado") && !(local && operador.llaveValida(s.headers["x-token"])) ->
                 jsonResp(buildJsonObject { put("detail", "Hace falta el PIN") }, Status.FORBIDDEN)
             m == Method.GET && ruta == "/api/android/estado" -> estadoOperador()
@@ -82,11 +85,9 @@ class Servidor(
             })
             m == Method.POST && ruta == "/api/android/camara" -> ajustarCamara(s)
             m == Method.GET && ruta == "/api/liveview" -> liveview()
-            // Sin impresión en Android: el botón de imprimir está oculto y no se avisa de ningún problema
-            m == Method.GET && ruta == "/api/print/estado" -> jsonResp(buildJsonObject {
-                put("impresora_ok", true); put("problema", JsonNull); put("en_cola", 0); put("segundos_copia", 0)
-                put("estado", "ninguna"); put("maximo", 1); put("restantes", JsonNull); put("limite_tipo", JsonNull)
-            })
+            m == Method.GET && ruta == "/api/print/estado" -> estadoImpresion(s.parameters["id"]?.firstOrNull())
+            m == Method.POST && ruta == "/api/print" -> imprimir(s)
+            m == Method.POST && ruta == "/api/android/impresion" -> { val (c, _) = cuerpo(s); ajustes.guardar(ClavesAjustes.IMPRESION, if (c["on"] == "0") "no" else "si"); jsonResp(buildJsonObject { put("ok", true) }) }
             m == Method.POST && ruta == "/api/capture" -> capturar(s)
             m == Method.POST && ruta == "/api/final" -> finalizar(s)
             m == Method.GET && ruta.startsWith("/api/share/") -> compartir(ruta.removePrefix("/api/share/"))
@@ -104,6 +105,8 @@ class Servidor(
 
     // ———————————————— datos ————————————————
 
+    private fun impresionActiva() = impresion.disponible() && ajustes.leer(ClavesAjustes.IMPRESION) != "no"
+
     private fun eventoActual(): JsonObject {
         val ev = config["event"] as? JsonObject ?: JsonObject(emptyMap())
         val n = ajustes.leer(ClavesAjustes.EVENTO_NOMBRE)?.takeIf { it.isNotBlank() }; val st = ajustes.leer(ClavesAjustes.EVENTO_SUBTITULO)
@@ -113,7 +116,7 @@ class Servidor(
     private fun configActual() = JsonObject(config + mapOf(
         "event" to eventoActual(),
         "guest_base" to JsonPrimitive(baseInvitados()),
-        "printer" to buildJsonObject { put("enabled", false); put("max_copies", 1) },
+        "printer" to buildJsonObject { put("enabled", impresionActiva()); put("max_copies", 1) },
     ))
 
     private fun estadoActual(): JsonObject {
@@ -234,6 +237,7 @@ class Servidor(
             put("fotos", contar("finales")); put("originales", contar("originales"))
             put("libre_mb", almacen.carpeta.usableSpace / 1_000_000)
             sistema.bateria()?.let { put("bateria", it) }; put("cargando", sistema.cargando())
+            put("impresion", buildJsonObject { put("disponible", impresion.disponible()); put("activa", impresionActiva()) })
             put("wifi", buildJsonObject { put("activa", r.activa); put("ssid", r.ssid); put("error", r.error ?: "") })
             put("camera", camara.estado()); put("alertas", alertasCamara())
         })
@@ -256,6 +260,26 @@ class Servidor(
         val libre = almacen.carpeta.usableSpace / 1_000_000; paso("Espacio libre", libre >= 1500, "$libre MB")
         sistema.bateria()?.let { paso("Batería", it >= 30 || sistema.cargando(), "$it %" + if (sistema.cargando()) " (cargando)" else "") }
         return jsonResp(buildJsonObject { putJsonArray("pasos") { pasos.forEach { add(it) } }; put("ok", pasos.all { it["ok"]!!.jsonPrimitive.boolean }) })
+    }
+
+    private fun estadoImpresion(id: String?): Response {
+        val e = if (id != null) impresion.estado(File(id).name) else EstadoImpresion("ninguna")
+        return jsonResp(buildJsonObject {
+            put("impresora_ok", e.estado != "problema"); put("problema", e.problema?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("en_cola", if (e.estado == "imprimiendo") 1 else 0); put("segundos_copia", 0)
+            put("estado", e.estado); put("maximo", 1); put("restantes", JsonNull); put("limite_tipo", JsonNull)
+            put("delante", 0); put("eta", if (e.estado == "imprimiendo") 45 else 0)
+        })
+    }
+
+    private fun imprimir(s: IHTTPSession): Response {
+        val (c, _) = cuerpo(s)
+        val id = File(c["id"] ?: "").name
+        val foto = File(almacen.sub("finales"), "$id.jpg")
+        if (!impresionActiva()) return jsonResp(buildJsonObject { put("detail", "La impresión está desactivada") }, Status.SERVICE_UNAVAILABLE)
+        if (!foto.exists()) return jsonResp(buildJsonObject { put("detail", "Foto no encontrada") }, Status.NOT_FOUND)
+        impresion.imprimir(foto, id)?.let { return jsonResp(buildJsonObject { put("detail", it) }, Status.SERVICE_UNAVAILABLE) }
+        return jsonResp(buildJsonObject { put("ok", true) })
     }
 
     private fun ssidInv() = red.estado().let { if (it.activa) it.ssid else "la misma Wi-Fi que el fotomatón" }

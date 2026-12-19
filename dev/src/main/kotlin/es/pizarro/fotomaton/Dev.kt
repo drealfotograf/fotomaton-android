@@ -66,11 +66,11 @@ fun main(args: Array<String>) {
 }
 
 /** `base` contiene `web/` (la pantalla) y `web/_datos/{config,status}.json`, igual que los assets de la app. */
-fun crearServidorDev(base: File, fotos: File, puerto: Int, camara: Camara? = null, ajustes: Ajustes = AjustesMemoria(), esLocal: (fi.iki.elonen.NanoHTTPD.IHTTPSession) -> Boolean = { ipEsLocal(it.remoteIpAddress) }, red: RedInvitados = SinRed): Servidor {
+fun crearServidorDev(base: File, fotos: File, puerto: Int, camara: Camara? = null, ajustes: Ajustes = AjustesMemoria(), esLocal: (fi.iki.elonen.NanoHTTPD.IHTTPSession) -> Boolean = { ipEsLocal(it.remoteIpAddress) }, red: RedInvitados = SinRed, impresion: Impresion = SinImpresion): Servidor {
     val datos = File(base, "web/_datos")
     val cfg = Json.parseToJsonElement(File(datos, "config.json").readText()) as JsonObject
     val est = Json.parseToJsonElement(File(datos, "status.json").readText()) as JsonObject
     val nombre = ((cfg["event"] as JsonObject)["slug"] as JsonPrimitive).content
     val img = ImagenesJvm()
-    return Servidor(puerto, RecursosCarpeta(base), Almacen(fotos, nombre), camara ?: CamaraSimulada(img), img, cfg, est, { "http://127.0.0.1:$puerto" }, ajustes = ajustes, esLocal = esLocal, red = red)
+    return Servidor(puerto, RecursosCarpeta(base), Almacen(fotos, nombre), camara ?: CamaraSimulada(img), img, cfg, est, { "http://127.0.0.1:$puerto" }, ajustes = ajustes, esLocal = esLocal, red = red, impresion = impresion)
 }

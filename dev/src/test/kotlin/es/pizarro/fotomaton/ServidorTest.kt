@@ -180,4 +180,28 @@ class ServidorTest {
         assertTrue(File(base, "fotos").walk().any { it.parentFile.name == "pruebas" && it.extension == "jpg" })
         assertTrue("\"fotos\":0" in String(get("/api/android/estado").body()), "la foto de prueba no cuenta")
     }
+
+    @Test fun `con impresion disponible el boton sale, imprime la foto final y cuenta su estado`() {
+        srv.stop()
+        val enviados = ArrayList<String>(); var est = EstadoImpresion("ninguna")
+        val imp = object : Impresion {
+            override fun disponible() = true
+            override fun imprimir(foto: File, id: String): String? { enviados.add(foto.name); est = EstadoImpresion("imprimiendo"); return null }
+            override fun estado(id: String) = est
+        }
+        srv = crearServidorDev(base, File(base, "fotos"), puerto, esLocal = { it.headers["x-invitado"] == null }, impresion = imp).also { it.start(5000, false) }
+        assertTrue("\"enabled\":true" in String(get("/api/config").body()))
+        val f = String(multipart("/api/final", mapOf("template" to "clasica", "meta" to "{}"), "image" to ImagenesJvm().jpegSimulado(300, 450, "final")).body())
+        val id = Regex("\"id\":\"([^\"]+)\"").find(f)!!.groupValues[1]
+        assertEquals(200, multipart("/api/print", mapOf("id" to id, "copies" to "1")).statusCode())
+        assertEquals(listOf("$id.jpg"), enviados)
+        assertTrue("\"estado\":\"imprimiendo\"" in String(get("/api/print/estado?id=$id").body()))
+        est = EstadoImpresion("lista"); assertTrue("\"estado\":\"lista\"" in String(get("/api/print/estado?id=$id").body()))
+        assertEquals(404, multipart("/api/print", mapOf("id" to "../../etc/passwd")).statusCode(), "solo fotos finales")
+        assertEquals(403, comoInvitado.send(HttpRequest.newBuilder(url("/api/print")).header("X-Invitado", "1").POST(HttpRequest.BodyPublishers.ofString("id=$id")).build(), HttpResponse.BodyHandlers.ofByteArray()).statusCode(), "un invitado no imprime desde su móvil")
+        entrar()
+        assertEquals(200, formulario("/api/android/impresion", mapOf("on" to "0")).statusCode())
+        assertTrue("\"enabled\":false" in String(get("/api/config").body()))
+        assertEquals(503, multipart("/api/print", mapOf("id" to id)).statusCode(), "desactivada = no imprime")
+    }
 }
