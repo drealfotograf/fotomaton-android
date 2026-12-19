@@ -13,6 +13,7 @@ class ServidorTest {
     private lateinit var srv: Servidor
     private var puerto = 0
     private val http = HttpClient.newHttpClient()
+    private var token: String? = null
     private val comoInvitado = http   // las peticiones con la cabecera X-Invitado se tratan como un móvil ajeno
 
     @BeforeTest fun arrancar() {
@@ -28,7 +29,11 @@ class ServidorTest {
     @AfterTest fun parar() { srv.stop(); base.deleteRecursively() }
 
     private fun url(r: String) = URI("http://127.0.0.1:$puerto$r")
-    private fun get(r: String, invitado: Boolean = false) = http.send(HttpRequest.newBuilder(url(r)).also { if (invitado) it.header("X-Invitado", "1") }.build(), HttpResponse.BodyHandlers.ofByteArray())
+    private fun get(r: String, invitado: Boolean = false) = http.send(HttpRequest.newBuilder(url(r)).also { if (invitado) it.header("X-Invitado", "1") }.also { b -> token?.let { b.header("X-Token", it) } }.build(), HttpResponse.BodyHandlers.ofByteArray())
+
+    private fun formulario(r: String, campos: Map<String, String>): HttpResponse<ByteArray> =
+        http.send(HttpRequest.newBuilder(url(r)).header("Content-Type", "application/x-www-form-urlencoded; charset=utf-8").also { b -> token?.let { b.header("X-Token", it) } }
+            .POST(HttpRequest.BodyPublishers.ofString(campos.entries.joinToString("&") { (k, v) -> java.net.URLEncoder.encode(k, "UTF-8") + "=" + java.net.URLEncoder.encode(v, "UTF-8") })).build(), HttpResponse.BodyHandlers.ofByteArray())
 
     private fun multipart(r: String, campos: Map<String, String>, fichero: Pair<String, ByteArray>? = null): HttpResponse<ByteArray> {
         val b = "----t${System.nanoTime()}"; val out = java.io.ByteArrayOutputStream()
@@ -37,7 +42,7 @@ class ServidorTest {
             out.write("--$b\r\nContent-Disposition: form-data; name=\"$k\"; filename=\"a.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".toByteArray()); out.write(d); out.write("\r\n".toByteArray())
         }
         out.write("--$b--\r\n".toByteArray())
-        return http.send(HttpRequest.newBuilder(url(r)).header("Content-Type", "multipart/form-data; boundary=$b")
+        return http.send(HttpRequest.newBuilder(url(r)).header("Content-Type", "multipart/form-data; boundary=$b").also { b2 -> token?.let { b2.header("X-Token", it) } }
             .POST(HttpRequest.BodyPublishers.ofByteArray(out.toByteArray())).build(), HttpResponse.BodyHandlers.ofByteArray())
     }
 
@@ -101,8 +106,17 @@ class ServidorTest {
         assertFalse(ipEsLocal("192.168.43.20") || ipEsLocal("127.0.0.2") || ipEsLocal(null))
     }
 
+    private fun entrar(pin: String = "123456"): HttpResponse<ByteArray> {
+        val ant = token; token = null
+        val r = multipart("/api/android/login", mapOf("pin" to pin)); token = ant
+        if (r.statusCode() == 200) token = Regex("\"token\":\"(\\w+)\"").find(String(r.body()))!!.groupValues[1]
+        return r
+    }
+
     @Test fun `la pagina de ajustes de camara guarda el modo y solo se abre desde la tablet`() {
         assertEquals(200, get("/android").statusCode())
+        assertEquals(403, get("/api/android/camara").statusCode(), "sin PIN no se puede")
+        assertEquals(200, entrar().statusCode())
         assertEquals(403, get("/android", true).statusCode())
         assertEquals(403, get("/api/android/camara", true).statusCode())
         val f = multipart("/api/android/camara", mapOf("modo" to "tablet", "lente" to "trasera"))
@@ -129,5 +143,41 @@ class ServidorTest {
     @Test fun `texto del QR de Wi-Fi escapa los caracteres especiales`() {
         assertEquals("WIFI:T:WPA;S:a\\;b;P:p\\:q;;", QrWifi.texto("a;b", "p:q"))
         assertEquals("WIFI:T:nopass;S:x;;", QrWifi.texto("x", ""))
+    }
+
+    @Test fun `PIN - el primero crea, los fallos bloquean, y sin PIN no se cambia nada`() {
+        assertTrue("\"pin_definido\":false" in String(get("/api/android/sesion").body()))
+        assertEquals(400, entrar("123").statusCode(), "PIN corto no vale")
+        assertEquals(200, entrar("246810").statusCode())
+        assertEquals(400, multipart("/api/android/pin", mapOf("actual" to "246810", "nuevo" to "12")).statusCode())
+        assertEquals(200, multipart("/api/android/pin", mapOf("actual" to "246810", "nuevo" to "13579024")).statusCode())
+        assertEquals(403, get("/api/android/estado").statusCode(), "cambiar el PIN cierra las sesiones")
+        assertEquals(200, entrar("13579024").statusCode())
+        val buena = token; token = null
+        assertEquals(403, multipart("/api/android/evento", mapOf("nombre" to "x")).statusCode())
+        repeat(4) { assertEquals(403, entrar("000000").statusCode()) }
+        assertEquals(429, entrar("000000").statusCode(), "5 fallos = bloqueo")
+        assertEquals(429, entrar("13579024").statusCode(), "ni con el bueno mientras dura el bloqueo")
+        token = buena
+    }
+
+    @Test fun `cambiar el evento crea carpeta nueva y cambia el nombre de la pantalla`() {
+        entrar()
+        val r = formulario("/api/android/evento", mapOf("nombre" to "Comunión de Lucía", "subtitulo" to "5 · 5 · 2027"))
+        assertEquals(200, r.statusCode()); assertTrue("comunion_de_lucia" in String(r.body()), String(r.body()))
+        val cfg = String(get("/api/config").body())
+        assertTrue("Comunión de Lucía" in cfg && "5 · 5 · 2027" in cfg, cfg.take(400))
+        val f = multipart("/api/final", mapOf("template" to "clasica", "meta" to "{}"), "image" to ImagenesJvm().jpegSimulado(300, 450, "final"))
+        assertEquals(200, f.statusCode())
+        assertTrue(File(base, "fotos").walkTopDown().any { it.path.contains("comunion_de_lucia") && it.name.endsWith(".jpg") }, File(base, "fotos").walkTopDown().joinToString { it.path.removePrefix(base.path) } + " " + String(f.body()))
+        assertTrue("\"fotos\":1" in String(get("/api/android/estado").body()), String(get("/api/android/estado").body()))
+    }
+
+    @Test fun `la prueba general hace una foto de prueba aparte y da un informe`() {
+        entrar()
+        val r = String(multipart("/api/android/prueba", mapOf("x" to "1")).body())
+        assertTrue("Foto con la cámara" in r && "Guardado en la tablet" in r && "Espacio libre" in r, r)
+        assertTrue(File(base, "fotos").walk().any { it.parentFile.name == "pruebas" && it.extension == "jpg" })
+        assertTrue("\"fotos\":0" in String(get("/api/android/estado").body()), "la foto de prueba no cuenta")
     }
 }

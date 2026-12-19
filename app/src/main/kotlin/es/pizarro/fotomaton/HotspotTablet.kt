@@ -78,3 +78,10 @@ class HotspotTablet(private val ctx: Context) : RedInvitados {
         return "http://${ip ?: "127.0.0.1"}:$puerto"
     }
 }
+
+/** Batería de la tablet. */
+class SistemaAndroid(private val ctx: Context) : Sistema {
+    private fun estado() = ctx.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+    override fun bateria(): Int? { val i = estado() ?: return null; val n = i.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1); val m = i.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100); return if (n < 0) null else n * 100 / m }
+    override fun cargando(): Boolean = (estado()?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+}

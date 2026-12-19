@@ -20,7 +20,7 @@ import java.util.Locale
 class Servidor(
     puerto: Int,
     private val recursos: Recursos,
-    private val almacen: Almacen,
+    almacenInicial: Almacen,
     private val camara: Camara,
     private val imagenes: Imagenes,
     private val config: JsonObject,
@@ -28,9 +28,13 @@ class Servidor(
     /** Dirección que ven los móviles de los invitados (Fase 3: IP del punto de acceso de la tablet). */
     private val baseInvitados: () -> String,
     private val ajustes: Ajustes = AjustesMemoria(),
-    private val version: String = "android-0.3.0",
+    private val version: String = "android-0.4.0",
     /** Wi-Fi propia de la tablet para los invitados (Fase 3). */
     private val red: RedInvitados = SinRed,
+    private val sistema: Sistema = SistemaNulo,
+    /** Crea la carpeta de un evento nuevo (cuando el operador cambia el nombre). */
+    private val crearAlmacen: (String) -> Almacen = { Almacen(almacenInicial.carpeta.parentFile, it) },
+    private val reloj: () -> Long = System::currentTimeMillis,
     /** Quién es «la tablet». Por defecto, quien se conecta desde 127.0.0.1; las pruebas lo cambian. */
     private val esLocal: (IHTTPSession) -> Boolean = { ipEsLocal(it.remoteIpAddress) },
 ) : NanoHTTPD(puerto) {
@@ -40,6 +44,10 @@ class Servidor(
     private val nombreEvento = config["event"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull ?: "Fotomatón"
 
     @Volatile private var ultimaFoto: String? = null
+    @Volatile private var almacen: Almacen = almacenInicial
+    private val operador = Operador(ajustes, reloj)
+    private val arranque = reloj()
+    init { ajustes.leer(ClavesAjustes.EVENTO_NOMBRE)?.takeIf { it.isNotBlank() }?.let { almacen = crearAlmacen(it) } }
 
     override fun serve(s: IHTTPSession): Response = try {
         val local = esLocal(s)
@@ -58,6 +66,16 @@ class Servidor(
             m == Method.GET && ruta == "/android-extra.js" -> newFixedLengthResponse(Status.OK, "text/javascript; charset=utf-8", ScriptAndroid.js)
             m == Method.GET && ruta == "/api/android/wifi" && local -> wifiJson()
             m == Method.GET && ruta == "/android" -> newFixedLengthResponse(Status.OK, "text/html; charset=utf-8", PaginaAndroid.html)
+            m == Method.GET && ruta == "/api/android/sesion" && local -> jsonResp(buildJsonObject { put("pin_definido", operador.definido()) })
+            m == Method.POST && ruta == "/api/android/login" && local -> entrar(s)
+            ruta.startsWith("/api/android/") && m != Method.GET && ruta != "/api/android/login" && !(local && operador.llaveValida(s.headers["x-token"])) ->
+                jsonResp(buildJsonObject { put("detail", "Hace falta el PIN") }, Status.FORBIDDEN)
+            m == Method.GET && ruta in setOf("/api/android/camara", "/api/android/estado") && !(local && operador.llaveValida(s.headers["x-token"])) ->
+                jsonResp(buildJsonObject { put("detail", "Hace falta el PIN") }, Status.FORBIDDEN)
+            m == Method.GET && ruta == "/api/android/estado" -> estadoOperador()
+            m == Method.POST && ruta == "/api/android/evento" -> cambiarEvento(s)
+            m == Method.POST && ruta == "/api/android/prueba" -> pruebaGeneral()
+            m == Method.POST && ruta == "/api/android/pin" -> cambiarPin(s)
             m == Method.GET && ruta == "/api/android/camara" -> jsonResp(buildJsonObject {
                 put("modo", ModoCamara.de(ajustes.leer(ClavesAjustes.MODO_CAMARA)).clave)
                 put("lente", ajustes.leer(ClavesAjustes.LENTE_TABLET) ?: "frontal"); put("camera", camara.estado())
@@ -86,7 +104,14 @@ class Servidor(
 
     // ———————————————— datos ————————————————
 
+    private fun eventoActual(): JsonObject {
+        val ev = config["event"] as? JsonObject ?: JsonObject(emptyMap())
+        val n = ajustes.leer(ClavesAjustes.EVENTO_NOMBRE)?.takeIf { it.isNotBlank() }; val st = ajustes.leer(ClavesAjustes.EVENTO_SUBTITULO)
+        return JsonObject(ev + listOfNotNull(n?.let { "name" to JsonPrimitive(it) }, st?.let { "subtitle" to JsonPrimitive(it) }))
+    }
+
     private fun configActual() = JsonObject(config + mapOf(
+        "event" to eventoActual(),
         "guest_base" to JsonPrimitive(baseInvitados()),
         "printer" to buildJsonObject { put("enabled", false); put("max_copies", 1) },
     ))
@@ -112,6 +137,12 @@ class Servidor(
         return buildJsonArray {
             if (r.error != null) add(buildJsonObject { put("id", "wifi"); put("nivel", "aviso"); put("titulo", "Sin Wi-Fi propia de la tablet")
                 put("detalle", r.error + " Los invitados solo podrán abrir su foto si están en la misma Wi-Fi que la tablet.") })
+            val libre = almacen.carpeta.usableSpace / 1_000_000
+            if (libre < 300) add(buildJsonObject { put("id", "disco"); put("nivel", "error"); put("titulo", "Casi sin espacio en la tablet"); put("detalle", "Quedan $libre MB. Libera espacio antes de seguir.") })
+            else if (libre < 1500) add(buildJsonObject { put("id", "disco"); put("nivel", "aviso"); put("titulo", "Poco espacio en la tablet"); put("detalle", "Quedan $libre MB.") })
+            val bat = sistema.bateria()
+            if (bat != null && !sistema.cargando() && bat < 20) add(buildJsonObject { put("id", "bateria"); put("nivel", if (bat < 10) "error" else "aviso")
+                put("titulo", "Batería baja ($bat %)"); put("detalle", "Conecta el cargador de la tablet.") })
             if (!conectada) add(buildJsonObject { put("id", "camara"); put("nivel", "error"); put("titulo", "Cámara desconectada")
                 put("detalle", "Conecta la cámara por USB, enciéndela y acepta el permiso en la tablet; o activa la cámara de la tablet.") })
             else if (reserva) add(buildJsonObject { put("id", "camara_reserva"); put("nivel", "aviso"); put("titulo", "Se está usando la cámara de la tablet")
@@ -164,6 +195,67 @@ class Servidor(
         camara.capturar(original)                       // la tablet guarda el original (y la cámara su copia en tarjeta)
         imagenes.reducir(original, File(almacen.sub("sesiones"), nombre), 2400, 92)
         return jsonResp(buildJsonObject { put("original", "/media/originales/$nombre"); put("work", "/media/sesiones/$nombre") })
+    }
+
+    // ———————————————— operador (PIN, evento, prueba) ————————————————
+
+    private fun entrar(s: IHTTPSession): Response {
+        val (c, _) = cuerpo(s)
+        return when (val r = operador.entrar(c["pin"] ?: "")) {
+            is Operador.Res.Ok -> jsonResp(buildJsonObject { put("token", r.llave) })
+            is Operador.Res.Bloqueado -> jsonResp(buildJsonObject { put("detail", "Demasiados intentos. Espera ${r.seg} s.") }, Status.TOO_MANY_REQUESTS)
+            Operador.Res.Invalido -> jsonResp(buildJsonObject { put("detail", "El PIN nuevo debe tener entre 6 y 12 cifras.") }, Status.BAD_REQUEST)
+            Operador.Res.Mal -> jsonResp(buildJsonObject { put("detail", "PIN incorrecto") }, Status.FORBIDDEN)
+        }
+    }
+
+    private fun cambiarPin(s: IHTTPSession): Response {
+        val (c, _) = cuerpo(s)
+        return if (operador.cambiar(c["actual"] ?: "", c["nuevo"] ?: "")) jsonResp(buildJsonObject { put("ok", true) })
+        else jsonResp(buildJsonObject { put("detail", "El PIN actual no es correcto o el nuevo no vale (6 a 12 cifras).") }, Status.BAD_REQUEST)
+    }
+
+    private fun cambiarEvento(s: IHTTPSession): Response {
+        val (c, _) = cuerpo(s)
+        val nombre = (c["nombre"] ?: "").trim().take(60)
+        if (nombre.isEmpty()) return jsonResp(buildJsonObject { put("detail", "Escribe el nombre del evento") }, Status.BAD_REQUEST)
+        ajustes.guardar(ClavesAjustes.EVENTO_NOMBRE, nombre); ajustes.guardar(ClavesAjustes.EVENTO_SUBTITULO, (c["subtitulo"] ?: "").trim().take(80))
+        almacen = crearAlmacen(nombre)        // carpeta nueva: AAAA_mm_dd_<nombre>
+        return jsonResp(buildJsonObject { put("ok", true); put("carpeta", almacen.carpeta.name) })
+    }
+
+    private fun contar(sub: String) = almacen.sub(sub).listFiles { f -> f.isFile && !f.name.startsWith(".") && f.extension == "jpg" }?.size ?: 0
+
+    private fun estadoOperador(): Response {
+        val r = red.estado(); val e = eventoActual()
+        return jsonResp(buildJsonObject {
+            put("version", version); put("minutos_encendida", (reloj() - arranque) / 60000)
+            put("evento", e["name"] ?: JsonNull); put("subtitulo", e["subtitle"] ?: JsonNull); put("carpeta", almacen.carpeta.absolutePath)
+            put("fotos", contar("finales")); put("originales", contar("originales"))
+            put("libre_mb", almacen.carpeta.usableSpace / 1_000_000)
+            sistema.bateria()?.let { put("bateria", it) }; put("cargando", sistema.cargando())
+            put("wifi", buildJsonObject { put("activa", r.activa); put("ssid", r.ssid); put("error", r.error ?: "") })
+            put("camera", camara.estado()); put("alertas", alertasCamara())
+        })
+    }
+
+    /** Recorre lo que hace un invitado: foto real, escritura en disco, Wi-Fi, espacio y batería. Las fotos de prueba van a `pruebas/` y no cuentan. */
+    private fun pruebaGeneral(): Response {
+        val pasos = ArrayList<JsonObject>()
+        fun paso(n: String, ok: Boolean, d: String) = pasos.add(buildJsonObject { put("paso", n); put("ok", ok); put("detalle", d) })
+        val dir = File(almacen.carpeta, "pruebas").also { it.mkdirs() }
+        val t0 = reloj()
+        try {
+            val f = File(dir, "prueba_${marca()}.jpg"); camara.capturar(f)
+            val seg = (reloj() - t0) / 1000.0
+            paso("Foto con la cámara", f.length() > 1000, "%.1f s, %d KB (%s)".format(seg, f.length() / 1024, camara.estado()["model"]?.jsonPrimitive?.contentOrNull ?: "cámara"))
+            val t1 = reloj(); almacen.escribirAtomico(File(dir, "velocidad.tmp"), ByteArray(5_000_000) { it.toByte() }); File(dir, "velocidad.tmp").delete()
+            val ms = maxOf(1, reloj() - t1); paso("Guardado en la tablet", ms < 4000, "5 MB en $ms ms")
+        } catch (e: Exception) { paso("Foto con la cámara", false, e.message ?: "falló") }
+        val r = red.estado(); paso("Wi-Fi propia de la tablet", r.activa, if (r.activa) "${r.ssid} (${r.ip ?: "sin IP"})" else (r.error ?: "apagada"))
+        val libre = almacen.carpeta.usableSpace / 1_000_000; paso("Espacio libre", libre >= 1500, "$libre MB")
+        sistema.bateria()?.let { paso("Batería", it >= 30 || sistema.cargando(), "$it %" + if (sistema.cargando()) " (cargando)" else "") }
+        return jsonResp(buildJsonObject { putJsonArray("pasos") { pasos.forEach { add(it) } }; put("ok", pasos.all { it["ok"]!!.jsonPrimitive.boolean }) })
     }
 
     private fun ssidInv() = red.estado().let { if (it.activa) it.ssid else "la misma Wi-Fi que el fotomatón" }

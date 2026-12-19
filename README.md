@@ -4,20 +4,31 @@ Fotomatón Pizarro para la tablet **POCO Pad M1 12"** (Android): cámara por USB
 
 Variante del proyecto privado `drealfotograf/fotomaton` (Raspberry Pi). Diseño completo: [`docs/diseno.md`](docs/diseno.md).
 
-## Estado: Fase 3 (Wi-Fi propia y dos QR)
+## Estado: Fase 4 (ajustes del operador)
 
 | Hecho | Falta |
 |---|---|
-| La misma pantalla de la Raspberry dentro de un WebView, con un servidor propio en la app | Ajustes del operador con PIN, avisos y actualización (Fase 4) |
+| La misma pantalla de la Raspberry dentro de un WebView, con un servidor propio en la app | Descarga automática de versiones nuevas (decisión: no; ver «Instalar y actualizar») |
 | Sesión completa: inicio → plantilla → foto → QR | |
 | Cada foto se guarda en la tablet (`originales`, `sesiones`, `finales`, `miniaturas`) | Impresión (fuera de la primera entrega) |
 | Cámara de la tablet (Camera2) como reserva si no hay cámara USB; elección en `/android` (5 toques en la esquina superior izquierda) | |
 | Wi-Fi propia de la tablet (punto de acceso local de Android): en la pantalla final salen **dos QR**, 1 · conectar a la Wi-Fi y 2 · abrir la foto | |
+| **Ajustes del operador** (5 toques en la esquina superior izquierda): PIN de 6–12 cifras (5 fallos = 60 s de bloqueo), nombre y fecha del evento (carpeta nueva `AAAA_mm_dd_nombre`), cámara, estado y **prueba general** (foto real, velocidad de guardado, Wi-Fi, espacio, batería) | |
+| **Avisos** en la pantalla: cámara desconectada o de reserva, Wi-Fi propia caída, poco espacio (<1,5 GB; <300 MB = error) y batería baja (<20 %) | |
 | Cámara Canon EOS por USB (protocolo PTP escrito en Kotlin): foto que se queda en la tarjeta de la cámara y se copia a la tablet | |
 
 **Wi-Fi propia — límites de Android:** el nombre y la clave los pone el sistema al azar (cambian en cada arranque); no da internet a los móviles; necesita el permiso de ubicación y la ubicación del sistema encendida; algunos equipos no permiten crearla si la tablet está conectada a una Wi-Fi o con el punto de acceso normal encendido. Si falla, sale un aviso y los invitados solo pueden abrir la foto si están en la misma Wi-Fi que la tablet.
 
 **Probado:** servidor, selección de cámara y protocolo Canon con 23 pruebas automáticas (el protocolo, contra una cámara EOS *simulada*), y la pantalla real en un Chromium de escritorio. El APK compila, pero **ni la cámara de la tablet ni la Canon por USB se han probado todavía con aparatos reales**: el primer ensayo real puede necesitar ajustes (la app escribe el registro en `logcat`, etiquetas `Fotomaton/USB` y `Fotomaton/Canon`).
+
+## Instalar y actualizar
+
+1. En la tablet: Ajustes → Seguridad → permitir instalar apps de esta fuente (el navegador o el gestor de archivos desde el que abras el APK).
+2. Abrir el APK e instalar. Al abrir la app, aceptar **Cámara** y **Ubicación** (Android la exige para crear la Wi-Fi propia) y, con la Canon enchufada, el permiso de **USB** (marcar «usar siempre»).
+3. Para actualizar, instalar el APK nuevo encima: se conservan ajustes y fotos. Si Android dice que no se puede actualizar (firma distinta), habría que desinstalar, y **al desinstalar se borran las fotos**: cópialas antes de la carpeta `Android/data/es.pizarro.fotomaton/files/Fotomaton`.
+4. No hay descarga automática de versiones: la tablet no tiene por qué tener internet en el evento y no queremos claves ni accesos en la app.
+
+Las fotos están en `Android/data/es.pizarro.fotomaton/files/Fotomaton/<evento>/` (originales, sesiones, finales, miniaturas; las de la prueba general en `pruebas/`).
 
 ## Estructura
 

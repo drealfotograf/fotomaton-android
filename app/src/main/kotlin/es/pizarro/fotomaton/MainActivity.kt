@@ -94,7 +94,7 @@ class MainActivity : Activity() {
         val usbCam = CamaraUsb(abrirTransporte = { u.abrir() }, hayCamara = { u.hayCamara() }, log = { android.util.Log.i("Fotomaton/Canon", it) })
         val camara = CamaraAuto(usb = usbCam, tablet = tablet, modo = { ModoCamara.de(ajustes.leer(ClavesAjustes.MODO_CAMARA)) })
         val hs = HotspotTablet(this).also { hotspot = it; it.iniciar() }
-        return Servidor(PUERTO, recursos, Almacen(raiz, slug), camara, img, cfg, est, { hs.base(PUERTO) }, ajustes, red = hs)
+        return Servidor(PUERTO, recursos, Almacen(raiz, slug), camara, img, cfg, est, { hs.base(PUERTO) }, ajustes, red = hs, sistema = SistemaAndroid(this))
             .also { it.start(5000, false) }
     }
 

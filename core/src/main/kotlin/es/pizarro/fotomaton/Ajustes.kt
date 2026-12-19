@@ -15,4 +15,7 @@ class AjustesMemoria : Ajustes {
 object ClavesAjustes {
     const val MODO_CAMARA = "camara_modo"      // auto | usb | tablet
     const val LENTE_TABLET = "camara_lente"    // frontal | trasera
+    const val PIN = "operador_pin"             // sal:huella
+    const val EVENTO_NOMBRE = "evento_nombre"
+    const val EVENTO_SUBTITULO = "evento_subtitulo"
 }
