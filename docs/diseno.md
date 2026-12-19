@@ -1,6 +1,6 @@
 # Fotomatón Pizarro para Android · POCO Pad M1 12"
 
-Fecha: 19/12/2026 · Estado: **Fase 1 hecha (19/12/2026)**; fases 2-4 pendientes
+Fecha: 19/12/2026 · Estado: **fases 1 a 5 hechas en código (19/12/2026); nada probado todavía en la tablet ni con cámaras e impresoras reales**
 
 Variante del proyecto privado `drealfotograf/fotomaton` (Raspberry Pi). Este repositorio es aparte: reutiliza su pantalla (`frontend/`) pero lleva su propio código.
 
@@ -56,9 +56,10 @@ Impresión (habría que usar el servicio de impresión de Android), centro de im
 | Fase | Resultado | Cómo se prueba |
 |---|---|---|
 | 1 ✅ | APK con WebView + servidor + cámara simulada, mismas pantallas, foto final guardada en la tablet. Hecho con servidor Kotlin (NanoHTTPD): Chaquopy no es viable aquí (sus paquetes están en un host no permitido). Verificado en ordenador; **falta ejecutarlo en la tablet** | emulador/tablet |
-| 2 | Cámara real por USB: liveview, captura, copia en tarjeta y en tablet | Canon + POCO Pad |
-| 3 | Hotspot, dos QR, descarga desde un móvil Android y un iPhone | 2 móviles |
-| 4 | Ajustes del operador, avisos, instalación e actualización del APK, pruebas de evento (corte de batería, USB desconectado) | evento real |
+| 2 ✅ | Cámara de la tablet (Camera2) como reserva y Canon EOS por USB con el protocolo PTP escrito en Kotlin (imagen en directo, disparo, foto en la tarjeta y copia en la tablet). Probado solo contra una cámara EOS simulada | Canon + POCO Pad |
+| 3 ✅ | Wi-Fi propia (LocalOnlyHotspot), dos QR en la pantalla final (Wi-Fi y foto). Sin probar en la tablet | 2 móviles |
+| 4 ✅ | Ajustes del operador con PIN, evento, estado, avisos de disco/batería/Wi-Fi/cámara y prueba general. Actualización: instalar el APK encima (sin descarga automática, decisión) | evento real |
+| 5 ✅ | Impresión con la ventana de impresión de Android (SELPHY con Canon Print Service, impresoras de red con Mopria). DNP DS620 y Fuji ASK por USB no son posibles desde Android | impresora real |
 
 ## Riesgos / por confirmar con la tablet
 - Que el USB-C de la POCO Pad M1 dé corriente suficiente a la cámara (conviene alimentar la cámara con batería simulada/DC) y haga OTG.
