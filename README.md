@@ -47,6 +47,16 @@ Las tablets de Xiaomi cierran apps y quitan permisos por su cuenta. Antes del ev
 
 Si algo falla, mandar el registro (`adb logcat -s Fotomaton/USB Fotomaton/Canon Fotomaton/Wifi`) y el modelo exacto de tablet.
 
+## Instalar con un enlace (sin complicaciones)
+
+Enlace fijo, siempre a la última versión (para ponerlo en tu app de gestión, en un QR o enviarlo por mensaje):
+
+```
+https://github.com/drealfotograf/fotomaton-android/releases/latest/download/fotomaton-pizarro.apk
+```
+
+Desde la tablet: abrir el enlace → Descargar → Abrir. Android pide **una sola vez** permitir instalar apps desde ese navegador (botón «Ajustes» → activar), y puede mostrar el aviso de Play Protect («app no verificada»): «Instalar de todos modos». Android **no permite** instalar sin esos avisos ni de forma silenciosa desde un enlace; es una protección del sistema. Para publicar una versión nueva: `scripts/publicar-release.sh X.Y.Z`.
+
 ## Instalar y actualizar
 
 1. En la tablet: Ajustes → Seguridad → permitir instalar apps de esta fuente (el navegador o el gestor de archivos desde el que abras el APK).
