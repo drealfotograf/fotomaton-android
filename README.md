@@ -32,6 +32,21 @@ La app no habla con las impresoras: se las pasa a Android. Cada impresora necesi
 
 Cada vez hay que confirmar en la ventana de Android (elegir impresora y pulsar «Imprimir»): es una limitación del sistema, no se puede imprimir sin ventana. Las copias se eligen en esa ventana. **Sin probar con ninguna impresora real.**
 
+## Antes de la primera prueba en Xiaomi / MIUI (por ejemplo Xiaomi Pad 5)
+
+Las tablets de Xiaomi cierran apps y quitan permisos por su cuenta. Antes del evento:
+
+1. **Batería:** Ajustes → Apps → Fotomatón Pizarro → Ahorro de batería → *Sin restricciones*. Activar también *Inicio automático* si aparece.
+2. **Permisos:** en la misma pantalla, dar a mano **Cámara** y **Ubicación** («mientras se usa la app»). Si la ventana no salió sola, es normal en MIUI.
+3. **OTG:** Ajustes → Ajustes adicionales → *Conexión OTG* activada (en algunos modelos se apaga sola tras unos minutos sin uso). Al enchufar la Canon debe salir el permiso de USB: marcar «usar siempre».
+4. **Ubicación del sistema encendida** (la pide Android para crear la Wi-Fi propia) y **punto de acceso normal apagado**.
+5. **Wi-Fi:** si la tablet está conectada a otra Wi-Fi y la propia no arranca, desconectarla de esa red (el aviso de los ajustes del operador lo indica).
+6. **Cámara:** alimentarla con su propia batería o adaptador de corriente; la tablet puede no dar corriente suficiente por USB-C. Usar un cable de datos bueno y probar en el puerto de la tablet sin hub.
+7. **Pantalla:** quitar el bloqueo y el apagado automático de pantalla (la app ya la mantiene encendida, pero MIUI puede forzar el bloqueo).
+8. Hacer la **prueba general** en los ajustes del operador (5 toques en la esquina superior izquierda) antes de abrir al público.
+
+Si algo falla, mandar el registro (`adb logcat -s Fotomaton/USB Fotomaton/Canon Fotomaton/Wifi`) y el modelo exacto de tablet.
+
 ## Instalar y actualizar
 
 1. En la tablet: Ajustes → Seguridad → permitir instalar apps de esta fuente (el navegador o el gestor de archivos desde el que abras el APK).
