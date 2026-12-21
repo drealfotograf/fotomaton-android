@@ -28,7 +28,7 @@ class Servidor(
     /** Dirección que ven los móviles de los invitados (Fase 3: IP del punto de acceso de la tablet). */
     private val baseInvitados: () -> String,
     private val ajustes: Ajustes = AjustesMemoria(),
-    private val version: String = "android-0.5.0",
+    private val version: String = "android-0.5.1",
     /** Wi-Fi propia de la tablet para los invitados (Fase 3). */
     private val red: RedInvitados = SinRed,
     private val sistema: Sistema = SistemaNulo,

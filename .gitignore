@@ -8,3 +8,7 @@ local.properties
 app/src/main/assets/web/
 dev/assets/
 .kotlin/
+# Firma definitiva: nunca en el repositorio
+*.jks
+*.keystore
+firma.properties

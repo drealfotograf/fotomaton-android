@@ -57,7 +57,7 @@ El APK se descarga desde la gestión de Pizarro (Ajustes → Fotomatón → «In
 
 1. En la tablet: Ajustes → Seguridad → permitir instalar apps de esta fuente (el navegador o el gestor de archivos desde el que abras el APK).
 2. Abrir el APK e instalar. Al abrir la app, aceptar **Cámara** y **Ubicación** (Android la exige para crear la Wi-Fi propia) y, con la Canon enchufada, el permiso de **USB** (marcar «usar siempre»).
-3. Para actualizar, instalar el APK nuevo encima: se conservan ajustes y fotos. Si Android dice que no se puede actualizar (firma distinta), habría que desinstalar, y **al desinstalar se borran las fotos**: cópialas antes de la carpeta `Android/data/es.pizarro.fotomaton/files/Fotomaton`.
+3. Para actualizar, instalar el APK nuevo encima: se conservan ajustes y fotos. Desde la 0.5.1 todas las versiones llevan la **firma definitiva** (`scripts/compilar-apk.sh` la comprueba); los archivos de la firma los guarda el usuario fuera de GitHub. Las versiones 0.1.0–0.5.0 llevaban firma de pruebas: hay que desinstalarlas antes de poner la 0.5.1. Si Android dice que no se puede actualizar (firma distinta), habría que desinstalar, y **al desinstalar se borran las fotos**: cópialas antes de la carpeta `Android/data/es.pizarro.fotomaton/files/Fotomaton`.
 4. No hay descarga automática de versiones: la tablet no tiene por qué tener internet en el evento y no queremos claves ni accesos en la app.
 
 Las fotos están en `Android/data/es.pizarro.fotomaton/files/Fotomaton/<evento>/` (originales, sesiones, finales, miniaturas; las de la prueba general en `pruebas/`).
@@ -80,7 +80,7 @@ scripts/sync-frontend.sh /ruta/a/fotomaton /ruta/a/python-con-sus-dependencias
 ./gradlew :app:assembleDebug
 ```
 
-El APK queda en `app/build/outputs/apk/debug/app-debug.apk`. Para instalarlo: copiarlo a la tablet, o `adb install -r app-debug.apk` con la depuración USB activada.
+Eso es para pruebas de desarrollo (`app-debug.apk`). Para las tablets, siempre `scripts/compilar-apk.sh`, que usa la firma definitiva.
 
 Para probar sin tablet:
 
